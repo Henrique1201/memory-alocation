@@ -33,7 +33,13 @@ public:
     bool remover(const std::string& nome, bool silencioso = false);
     int ler(const std::string& nome, int offset_bytes, bool silencioso = false);
     void compactar(bool silencioso = false);
+
     void mapa() const;
+    void estat() const;
+
+    MetricasContigua obter_metricas() const;
+    std::vector<std::string> listar_arquivos_ativos() const;
+    void resetar();
 };
 
 #endif

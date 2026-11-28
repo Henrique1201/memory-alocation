@@ -1,6 +1,7 @@
 #include "../include/alocacao_contigua.hpp"
 #include <algorithm>
 #include <cctype>
+#include <iomanip>
 #include <iostream>
 
 AlocacaoContigua::AlocacaoContigua(int num_blocos, int tam_bloco, PoliticaContigua politica, bool usar_compactacao)
@@ -230,4 +231,80 @@ void AlocacaoContigua::mapa() const {
         }
     }
     std::cout << "\n";
+}
+
+MetricasContigua AlocacaoContigua::obter_metricas() const {
+    MetricasContigua m;
+    m.total_blocos = num_blocos;
+    m.blocos_ocupados = num_blocos - contar_blocos_livres();
+    m.taxa_ocupacao = (num_blocos > 0) ? (static_cast<double>(m.blocos_ocupados) / num_blocos) : 0.0;
+    m.falhas_falta_espaco = falhas_falta_espaco;
+    m.falhas_fragmentacao_externa = falhas_fragmentacao_externa;
+    m.blocos_movidos_compactacao = blocos_movidos;
+    m.leituras_io = leituras_io;
+
+    int i = 0;
+    while (i < num_blocos) {
+        if (livre[i] == 0) {
+            m.qtd_buracos++;
+            int tam = 0;
+            while (i < num_blocos && livre[i] == 0) {
+                tam++;
+                i++;
+            }
+            if (tam > m.maior_buraco) m.maior_buraco = tam;
+        } else {
+            i++;
+        }
+    }
+
+    long long bytes_uteis = 0;
+    long long bytes_alocados = 0;
+    for (const auto& par : diretorio) {
+        const EntradaContigua& arq = par.second;
+        long long alocado_arq = static_cast<long long>(arq.num_blocos) * tam_bloco;
+        m.fragmentacao_interna_bytes += (alocado_arq - arq.tam_bytes);
+        bytes_uteis += arq.tam_bytes;
+        bytes_alocados += alocado_arq;
+    }
+
+    if (bytes_alocados > 0) {
+        m.eficiencia_util = static_cast<double>(bytes_uteis) / static_cast<double>(bytes_alocados);
+    }
+
+    return m;
+}
+
+void AlocacaoContigua::estat() const {
+    MetricasContigua m = obter_metricas();
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "=== Estatisticas (Alocacao Contigua) ===\n";
+    std::cout << "Ocupacao: " << m.blocos_ocupados << "/" << m.total_blocos
+              << " (" << (m.taxa_ocupacao * 100.0) << "%)\n";
+    std::cout << "Buracos livres: " << m.qtd_buracos << " (maior buraco: " << m.maior_buraco << " blocos)\n";
+    std::cout << "Fragmentacao interna: " << m.fragmentacao_interna_bytes << " bytes\n";
+    std::cout << "Falhas (falta de espaco): " << m.falhas_falta_espaco << "\n";
+    std::cout << "Falhas (fragmentacao externa): " << m.falhas_fragmentacao_externa << "\n";
+    std::cout << "Blocos movidos na compactacao: " << m.blocos_movidos_compactacao << "\n";
+    std::cout << "Leituras de disco (I/O): " << m.leituras_io << "\n";
+    std::cout << "Indice de eficiencia util: " << (m.eficiencia_util * 100.0) << "%\n";
+}
+
+std::vector<std::string> AlocacaoContigua::listar_arquivos_ativos() const {
+    std::vector<std::string> nomes;
+    nomes.reserve(diretorio.size());
+    for (const auto& par : diretorio) {
+        nomes.push_back(par.first);
+    }
+    return nomes;
+}
+
+void AlocacaoContigua::resetar() {
+    std::fill(livre.begin(), livre.end(), 0);
+    std::fill(disco.begin(), disco.end(), "");
+    diretorio.clear();
+    falhas_falta_espaco = 0;
+    falhas_fragmentacao_externa = 0;
+    blocos_movidos = 0;
+    leituras_io = 0;
 }
