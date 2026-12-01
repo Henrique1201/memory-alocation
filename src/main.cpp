@@ -1,34 +1,42 @@
-#include "../include/alocacao_contigua.hpp"
+#include "../include/setup.hpp"
+#include "../include/simulador.hpp"
+
 #include <iostream>
+#include <string>
 
-int main() {
-    std::cout << "--- TESTE 1: Contigua SEM compactacao (Secao 5 do PDF) ---\n";
-    AlocacaoContigua sim1(16, 512, PoliticaContigua::FIRST_FIT, false);
-    sim1.criar("A", 1500);
-    sim1.criar("B", 2048);
-    sim1.criar("C", 1000);
-    sim1.remover("B");
-    sim1.criar("D", 3000);
-    sim1.criar("E", 2500);
-    sim1.ler("D", 2600);
-    std::cout << "Mapa esperado: AAA....CCDDDDDD.\n";
-    std::cout << "Mapa obtido  : ";
-    sim1.mapa();
-    sim1.estat();
+// ===========================================================================
+// Ponto de entrada do simulador.
+//
+// O caminho do arquivo de setup e recebido por linha de comando:
+//
+//     ./simulador setup.txt
+//
+// Nada precisa ser recompilado para trocar de cenario: todo o parametro do
+// simulador (metodo de alocacao, numero de blocos, tamanho do bloco, carga
+// automatica, comandos) vem do arquivo de setup.
+// ===========================================================================
+int main(int argc, char* argv[]) {
+    if (argc < 2) {
+        std::cerr << "Uso: " << argv[0] << " <arquivo-de-setup>\n";
+        std::cerr << "Exemplo: " << argv[0] << " setup.txt\n";
+        return 1;
+    }
 
-    std::cout << "\n--- TESTE 2: Contigua COM compactacao (Secao 5 do PDF) ---\n";
-    AlocacaoContigua sim2(16, 512, PoliticaContigua::FIRST_FIT, true);
-    sim2.criar("A", 1500);
-    sim2.criar("B", 2048);
-    sim2.criar("C", 1000);
-    sim2.remover("B");
-    sim2.criar("D", 3000);
-    sim2.criar("E", 2500);
-    sim2.ler("D", 2600);
-    std::cout << "Mapa esperado: AAACCDDDDDDEEEEE\n";
-    std::cout << "Mapa obtido  : ";
-    sim2.mapa();
-    sim2.estat();
+    Setup setup;
+    std::string erro;
+    if (!setup.carregar(argv[1], erro)) {
+        std::cerr << "Erro no arquivo de setup: " << erro << "\n";
+        return 1;
+    }
+
+    Simulador simulador(setup.configuracao());
+
+    // Fase 1: comandos manuais (secao do arquivo de setup apos '---').
+    simulador.executar_comandos(setup.comandos());
+
+    // Fase 2: carga automatica (somente se 'arquivos' > 0), sempre a partir de
+    // um disco vazio.
+    simulador.executar_carga_automatica();
 
     return 0;
 }

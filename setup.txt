@@ -1,0 +1,44 @@
+# =============================================================================
+# Exemplo de arquivo de setup do simulador de alocacao de arquivos em disco.
+#
+# Uso:   ./simulador setup.txt
+#
+# Formato: linhas "chave=valor" (os espacos em branco ao redor do '=' sao
+# ignorados). Linhas em branco e linhas iniciadas por '#' sao ignoradas.
+# A linha "---" separa os parametros dos comandos.
+# =============================================================================
+
+# Metodo de alocacao: contigua | encadeada | fat | inode | todos
+metodo = inode
+
+# Nucleo do disco
+blocos = 64              # N: numero de blocos
+tam_bloco = 512          # B: tamanho do bloco em bytes
+tam_ponteiro = 4         # p: tamanho do ponteiro em bytes
+
+# Alocacao contigua (usados quando metodo=contigua)
+politica = first         # first | best | worst
+compactacao = sim        # sim | nao
+
+# i-nodes (usado quando metodo=inode)
+diretos = 4              # D: enderecos diretos do i-node
+
+# Carga automatica (executada depois dos comandos, sempre em um disco vazio)
+arquivos = 20            # 0 = sem carga automatica
+tam_min = 1024           # menor tamanho de arquivo gerado (bytes)
+tam_max = 131072         # maior tamanho de arquivo gerado (bytes)
+distribuicao = pequenos  # uniforme | pequenos
+prob_remocao = 0.4       # probabilidade de remover um arquivo a cada iteracao
+semente = 42             # semente do PRNG (execucao reproduzivel)
+
+# -----------------------------------------------------------------------------
+# Comandos executados ANTES da carga automatica.
+# -----------------------------------------------------------------------------
+---
+criar A 1500
+criar B 3000
+criar C 1000
+remover B
+ler D 2600
+mapa
+estat

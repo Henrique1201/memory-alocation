@@ -1,0 +1,21 @@
+# =============================================================================
+# CASO DE TESTE OBRIGATORIO - alocacao por i-nodes
+#
+# blocos=16, tam_bloco=512, tam_ponteiro=4, diretos=4
+#   E = floor(512/4) = 128 enderecos por bloco indireto
+#   capacidade do i-node = D + E + E*E = 4 + 128 + 16384
+# =============================================================================
+metodo=inode
+blocos=16
+tam_bloco=512
+tam_ponteiro=4
+diretos=4
+---
+criar A 1500
+criar B 2048
+criar C 1000
+remover B
+criar D 3000
+criar E 2500
+ler D 2600
+mapa

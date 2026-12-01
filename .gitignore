@@ -1,3 +1,4 @@
 simulador
 *.o
 *.out
+build/
