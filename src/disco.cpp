@@ -28,10 +28,12 @@ bool indice_valido(int indice, int num_blocos) {
 
 // ---------------------------------------------------------------------------
 // Construtor: cria o disco com todos os blocos LIVRES (bit 0), sem dono.
+// O tamanho de ponteiro invalido (<= 0) cai no padrao de 4 bytes.
 // ---------------------------------------------------------------------------
-Disco::Disco(int num_blocos, int tam_bloco)
+Disco::Disco(int num_blocos, int tam_bloco, int tam_ponteiro)
     : num_blocos_(num_blocos),
       tam_bloco_(tam_bloco),
+      tam_ponteiro_(tam_ponteiro > 0 ? tam_ponteiro : 4),
       mapa_bits_(static_cast<std::size_t>(num_blocos), 0),
       tipo_(static_cast<std::size_t>(num_blocos), TipoBloco::LIVRE),
       dono_(static_cast<std::size_t>(num_blocos), -1) {}

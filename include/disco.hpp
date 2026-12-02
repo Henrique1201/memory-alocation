@@ -10,9 +10,10 @@
 // ===========================================================================
 // NUCLEO DO DISCO E GERENCIAMENTO DE ESPACO LIVRE.
 //
-// O disco e um array linear de N blocos ('blocos'). Cada bloco tem tamanho B
-// bytes ('tam_bloco'). Os ponteiros armazenados dentro dos blocos tem tamanho
-// p bytes ('tam_ponteiro'), usado pelos mecanismos baseados em ponteiros.
+// O disco e um array linear de N blocos ('blocos'), cada um com B bytes
+// ('tam_bloco'). O nucleo tambem conhece o tamanho p ('tam_ponteiro', padrao
+// 4 bytes) dos ponteiros de localizacao de blocos usados pelos mecanismos
+// baseados em ponteiros.
 //
 // Mapa de bits:
 //     livre[i] == 0  -> bloco livre
@@ -28,10 +29,11 @@
 // ===========================================================================
 class Disco {
 public:
-    Disco(int num_blocos, int tam_bloco);
+    Disco(int num_blocos, int tam_bloco, int tam_ponteiro = 4);
 
     int num_blocos() const noexcept { return num_blocos_; }
     int tam_bloco() const noexcept { return tam_bloco_; }
+    int tam_ponteiro() const noexcept { return tam_ponteiro_; }
     long long capacidade_bytes() const;
 
     // -----------------------------------------------------------------------
@@ -99,6 +101,7 @@ public:
 private:
     int num_blocos_;
     int tam_bloco_;
+    int tam_ponteiro_;
 
     std::vector<uint8_t> mapa_bits_;  // 0 = livre, 1 = ocupado
     std::vector<TipoBloco> tipo_;

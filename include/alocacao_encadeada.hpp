@@ -8,6 +8,7 @@
 //
 // Cada bloco de dados guarda, no seu conteudo, o endereco (tam_ponteiro bytes)
 // do proximo bloco da cadeia. O ultimo bloco da cadeia aponta para o fim.
+// Assim, cada bloco tem B - p bytes uteis de dados.
 //
 //   - a alocacao e feita bloco a bloco, sempre o bloco livre de menor indice;
 //   - a leitura do bloco logico k exige percorrer a cadeia: k + 1 leituras de
@@ -31,9 +32,15 @@ public:
     void imprimir_estat() const override;
 
     long long memoria_ram_bytes() const override;
+    long long bytes_ponteiros() const override;
+    long long bytes_uteis_por_bloco() const override;
 
 private:
     int tam_ponteiro_;
+
+    // Bytes uteis por bloco: B - p (o bloco guarda o proximo ponteiro nos
+    // primeiros p bytes). Nunca menor que 1, para evitar divisao por zero.
+    long long util_por_bloco() const;
 
     // 'proximo_[bloco]' = proximo bloco da cadeia (ou -1 no fim da cadeia).
     std::unordered_map<int, int> proximo_;

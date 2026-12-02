@@ -21,50 +21,54 @@
 // ---------------------------------------------------------------------------
 // Construtor: deriva os parametros do i-node a partir da configuracao.
 //   E = floor(B / p)               (0 quando o ponteiro tem tamanho invalido)
-//   capacidade = D + E + E * E
+//   capacidade = D + E + E * E     (calculada em 64 bits; E * E pode estourar
+//                                   o int para blocos muito grandes)
 // ---------------------------------------------------------------------------
 AlocacaoInode::AlocacaoInode(int num_blocos, int tam_bloco, int tam_ponteiro, int diretos)
-    : MecanismoBase(num_blocos, tam_bloco),
+    : MecanismoBase(num_blocos, tam_bloco, tam_ponteiro),
       diretos_(diretos),
-      enderecos_por_bloco_(tam_ponteiro > 0 ? tam_bloco / tam_ponteiro : 0),
+      enderecos_por_bloco_(tam_ponteiro > 0
+                               ? static_cast<long long>(tam_bloco) / tam_ponteiro
+                               : 0),
       capacidade_maxima_(0),
       tam_ponteiro_(tam_ponteiro) {
-    // D + E + E*E blocos de dados enderecaveis pelo i-node.
-    capacidade_maxima_ =
-        diretos_ + enderecos_por_bloco_ + enderecos_por_bloco_ * enderecos_por_bloco_;
+    // D + E + E*E blocos de dados enderecaveis pelo i-node (64 bits).
+    capacidade_maxima_ = static_cast<long long>(diretos_) + enderecos_por_bloco_ +
+                         enderecos_por_bloco_ * enderecos_por_bloco_;
 }
 
 // ---------------------------------------------------------------------------
 // Quantidade de blocos de dados necessarios para 'tam_bytes'.
-// Arquivo vazio (ou tamanho invalido) nao ocupa blocos de dados.
+// Arquivo vazio (ou tamanho invalido) nao ocupa blocos de dados. A divisao e
+// feita sem overflow: quociente + 1 quando houver resto.
 // ---------------------------------------------------------------------------
 long long AlocacaoInode::blocos_de_dados(long long tam_bytes, int tam_bloco) {
     if (tam_bytes <= 0 || tam_bloco <= 0) {
         return 0;
     }
-    return (tam_bytes + tam_bloco - 1) / tam_bloco;
+    return tam_bytes / tam_bloco + (tam_bytes % tam_bloco != 0 ? 1 : 0);
 }
 
 // ---------------------------------------------------------------------------
 // Quantidade exata de blocos indiretos necessarios para 'qtd_dados':
 //   qtd_dados <= D              -> 0
-//   D < qtd_dados <= D + E      -> 1 (indireto simples)
-//   qtd_dados > D + E           -> 1 (duplo) + ceil((qtd_dados - D - E) / E)
+//   D < qtd_dados <= D + E      -> 1 (indireto simples primario, fase 2)
+//   qtd_dados > D + E           -> 2 (simples primario + duplo) +
+//                                  ceil((qtd_dados - D - E) / E) secundarios
+// A contagem precisa casar EXATAMENTE com o que as fases de alocacao reservam.
 // ---------------------------------------------------------------------------
 int AlocacaoInode::blocos_indiretos_necessarios(long long qtd_dados) const {
-    if (qtd_dados <= diretos_) {
+    if (qtd_dados <= diretos_ || enderecos_por_bloco_ <= 0) {
         return 0;
     }
-    // Com E == 0 nao ha enderecos indiretos: a capacidade e apenas D.
-    if (enderecos_por_bloco_ <= 0) {
-        return 0;
+    int total = 1;  // indireto simples primario (fase 2)
+    if (qtd_dados > static_cast<long long>(diretos_) + enderecos_por_bloco_) {
+        ++total;  // indireto duplo (fase 3)
+        const long long excedente = qtd_dados - diretos_ - enderecos_por_bloco_;
+        total += static_cast<int>((excedente + enderecos_por_bloco_ - 1) /
+                                  enderecos_por_bloco_);
     }
-    if (qtd_dados <= static_cast<long long>(diretos_) + enderecos_por_bloco_) {
-        return 1;
-    }
-    long long excedente = qtd_dados - diretos_ - enderecos_por_bloco_;
-    long long secundarios = (excedente + enderecos_por_bloco_ - 1) / enderecos_por_bloco_;
-    return 1 + static_cast<int>(secundarios);
+    return total;
 }
 
 // ---------------------------------------------------------------------------
@@ -83,6 +87,13 @@ bool AlocacaoInode::criar(const std::string& nome, long long tam_bytes) {
     if (existe(nome)) {
         falhas_criacao_++;
         imprimir_criacao_falha(nome, "arquivo ja existe");
+        return false;
+    }
+
+    // 1b. Tamanho nao positivo: rejeita (evita fragmentacao interna negativa).
+    if (tam_bytes <= 0) {
+        falhas_criacao_++;
+        imprimir_criacao_falha(nome, "tamanho invalido");
         return false;
     }
 
@@ -155,7 +166,8 @@ bool AlocacaoInode::criar(const std::string& nome, long long tam_bytes) {
         if (bloco < 0) {
             desfazer();
             falhas_criacao_++;
-            imprimir_criacao_falha(nome, "falha inesperada ao alocar bloco de dados");
+            falhas_falta_espaco_++;
+            imprimir_criacao_falha(nome, "falta de espaco ao alocar bloco de dados");
             return false;
         }
         inode.blocos_dados.push_back(bloco);
@@ -167,7 +179,8 @@ bool AlocacaoInode::criar(const std::string& nome, long long tam_bytes) {
         if (bloco_indireto < 0) {
             desfazer();
             falhas_criacao_++;
-            imprimir_criacao_falha(nome, "falha inesperada ao alocar indireto simples");
+            falhas_falta_espaco_++;
+            imprimir_criacao_falha(nome, "falta de espaco ao alocar indireto simples");
             return false;
         }
         inode.indireto_simples = bloco_indireto;
@@ -179,7 +192,8 @@ bool AlocacaoInode::criar(const std::string& nome, long long tam_bytes) {
             if (bloco < 0) {
                 desfazer();
                 falhas_criacao_++;
-                imprimir_criacao_falha(nome, "falha inesperada ao alocar bloco de dados");
+                falhas_falta_espaco_++;
+                imprimir_criacao_falha(nome, "falta de espaco ao alocar bloco de dados");
                 return false;
             }
             inode.blocos_dados.push_back(bloco);
@@ -193,7 +207,8 @@ bool AlocacaoInode::criar(const std::string& nome, long long tam_bytes) {
         if (bloco_duplo < 0) {
             desfazer();
             falhas_criacao_++;
-            imprimir_criacao_falha(nome, "falha inesperada ao alocar indireto duplo");
+            falhas_falta_espaco_++;
+            imprimir_criacao_falha(nome, "falta de espaco ao alocar indireto duplo");
             return false;
         }
         inode.indireto_duplo = bloco_duplo;
@@ -208,8 +223,9 @@ bool AlocacaoInode::criar(const std::string& nome, long long tam_bytes) {
             if (bloco_sec < 0) {
                 desfazer();
                 falhas_criacao_++;
+                falhas_falta_espaco_++;
                 imprimir_criacao_falha(nome,
-                                       "falha inesperada ao alocar indireto simples secundario");
+                                       "falta de espaco ao alocar indireto simples secundario");
                 return false;
             }
             inode.indiretos_secundarios.push_back(bloco_sec);
@@ -223,7 +239,8 @@ bool AlocacaoInode::criar(const std::string& nome, long long tam_bytes) {
                 if (bloco < 0) {
                     desfazer();
                     falhas_criacao_++;
-                    imprimir_criacao_falha(nome, "falha inesperada ao alocar bloco de dados");
+                    falhas_falta_espaco_++;
+                    imprimir_criacao_falha(nome, "falta de espaco ao alocar bloco de dados");
                     return false;
                 }
                 inode.blocos_dados.push_back(bloco);
@@ -312,13 +329,19 @@ bool AlocacaoInode::ler(const std::string& nome, long long offset,
     const INode& inode = it->second;
 
     if (offset < 0 || offset >= inode.tamanho) {
+        // Limite superior seguro mesmo para arquivo de tamanho 0.
+        const long long limite = (inode.tamanho > 0) ? inode.tamanho - 1 : 0;
         imprimir_leitura_falha(
             nome, "offset " + std::to_string(offset) + " fora do limite (0.." +
-                      std::to_string(inode.tamanho - 1) + ")");
+                      std::to_string(limite) + ")");
         return false;
     }
 
     const long long k = offset / disco_.tam_bloco();
+    if (k < 0 || k >= static_cast<long long>(inode.blocos_dados.size())) {
+        imprimir_leitura_falha(nome, "bloco logico invalido");
+        return false;
+    }
     // O i-node guarda os blocos de dados em ordem logica, o que permite obter
     // o bloco fisico diretamente; as leituras apenas simulam os blocos
     // indiretos percorridos no disco real.

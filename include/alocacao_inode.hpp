@@ -52,8 +52,8 @@ public:
     // Parametros derivados.
     // -----------------------------------------------------------------------
     int diretos() const { return diretos_; }
-    int enderecos_por_bloco() const { return enderecos_por_bloco_; }   // E = floor(B / p)
-    int capacidade_maxima_blocos() const { return capacidade_maxima_; } // D + E + E*E
+    long long enderecos_por_bloco() const { return enderecos_por_bloco_; }   // E = floor(B / p)
+    long long capacidade_maxima_blocos() const { return capacidade_maxima_; } // D + E + E*E
     long long memoria_inode_bytes() const { return 4LL * (diretos_ + 3); }
 
 private:
@@ -68,8 +68,8 @@ private:
     };
 
     int diretos_;
-    int enderecos_por_bloco_;   // E
-    int capacidade_maxima_;      // D + E + E*E
+    long long enderecos_por_bloco_;   // E = floor(B / p)
+    long long capacidade_maxima_;      // D + E + E*E
     int tam_ponteiro_;
 
     std::unordered_map<int, INode> inodes_;  // id do arquivo -> i-node

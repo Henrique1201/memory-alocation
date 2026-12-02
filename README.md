@@ -63,7 +63,7 @@ quatro métodos rodam em paralelo, cada um com um disco independente.
 |---|---|
 | `criar <nome> <tamanho>` | **Atômico**: nada é alocado se o nome já existir, se o tamanho for inválido ou se não couber. A falha informa o motivo. |
 | `remover <nome>` | Libera todos os blocos do arquivo (dados e indiretos) e mostra os blocos liberados. |
-| `ler <nome> <offset>` | Calcula o bloco lógico (`offset / B`), informa o **bloco físico** e o **número de leituras de disco**. |
+| `ler <nome> <offset>` | Calcula o bloco lógico (`offset / B`, ou `offset / (B − p)` na encadeada), informa o **bloco físico** e o **número de leituras de disco**. |
 | `mapa` | **Uma única linha**, 1 caractere por bloco: letra **maiúscula** = dado, letra **minúscula** = indireto, `.` = livre. |
 | `estat` | Métricas (ver seção 5). |
 
@@ -135,9 +135,10 @@ tamanho do arquivo + D endereços diretos + 1 ponteiro indireto simples + 1 pont
 ### Alocação (`criar`)
 
 1. `qtd_dados = ceil(tamanho / B)` (`0` se `tamanho == 0`).
-2. Indiretos necessários: `0` se `qtd_dados ≤ D`; `1` simples se
-   `qtd_dados ≤ D + E`; caso contrário `1` duplo + `ceil((qtd_dados - D - E) / E)`
-   simples secundários.
+2. Indiretos necessários: `0` se `qtd_dados ≤ D`; caso contrário `1` indireto
+   simples primário; quando `qtd_dados > D + E`, soma-se também `1` indireto
+   duplo + `ceil((qtd_dados - D - E) / E)` simples secundários (a fórmula
+   precisa casar exatamente com o que as fases de alocação reservam).
 3. **Atomicidade**: verifica-se, **antes** de alocar, se o nome não existe, se
    `qtd_dados ≤ D + E + E*E` e se há blocos livres suficientes. Se não couber,
    falha **sem alocar nada**.
@@ -169,12 +170,15 @@ secundários) e o duplo, e remove o i-node da memória.
 |---|---|
 | Ocupação do disco | blocos ocupados / `N` |
 | Falhas de criação | total de `criar` que falharam (e as falhas por falta de espaço) |
+| Falhas por fragmentação externa | `criar` que falharam por não haver um buraco contíguo suficiente (contígua) |
 | Buracos livres | número de sequências contíguas de blocos livres, e o tamanho da maior |
-| Fragmentação interna | `(blocos de dados × B) − tamanho do arquivo`, somada e média por arquivo |
-| Espaço em disco com metadados/indiretos | bytes ocupados por blocos indiretos e de metadados |
-| Memória em RAM | i-nodes (`4·(D+3)` bytes cada), tabela FAT + diretório, diretório |
-| Espalhamento dos arquivos | `(último bloco − primeiro bloco + 1) − blocos de dados`: quantos blocos do disco o arquivo ocupa sem ser dele |
-| Leituras por acesso aleatório | média de leituras por acesso (1, 2 ou 3 nos i-nodes; `k+1` na alocação encadeada e na FAT; 1 na contígua) |
+| Fragmentação interna | `(blocos de dados × bytes úteis por bloco) − tamanho do arquivo`, somada e média por arquivo; os bytes úteis são `B`, exceto na encadeada (`B − p`), para não contar os ponteiros duas vezes |
+| Espaço em disco para localizar blocos | bytes de blocos indiretos + ponteiros da encadeada + blocos de metadados (o total e as três parcelas) |
+| Índice de eficiência útil | `bytes úteis / bytes alocados no disco` (soma dos tamanhos dos arquivos ativos ÷ `blocos_ocupados × B`) |
+| Memória em RAM | estruturas do método: FAT = `N · p`; i-node = `arquivos abertos · 4 · (D + 3)`; a RAM do diretório é reportada separadamente (`≈ 32 bytes` por arquivo ativo) |
+| Espalhamento dos arquivos | número de `trechos` contíguos de blocos de dados que o arquivo ocupa (um arquivo contíguo = `1`); média e máximo por arquivo |
+| Blocos movidos pela compactação | blocos reposicionados pela compactação (contígua) |
+| Leituras por acesso aleatório | média de leituras por acesso (1, 2 ou 3 nos i-nodes; `k+1` na alocação encadeada; 1 na contígua e na FAT, cuja tabela fica na memória) |
 
 Métricas específicas: fragmentação externa e blocos movidos na compactação
 (contígua), i-nodes ativos (i-node).
@@ -206,8 +210,8 @@ contém a saída exata esperada; `tests/run_tests.sh` compara as duas.
 | Método | Blocos por arquivo | Leituras por acesso | Observações |
 |---|---|---|---|
 | `contigua` | sequência contígua | 1 | políticas `first`/`best`/`worst`; compactação opcional move os arquivos para o início do disco |
-| `encadeada` | cadeia com ponteiro no bloco | `k+1` | o ponteiro para o próximo bloco vive dentro do bloco |
-| `fat` | cadeia com a FAT em RAM | `k+1` | a FAT não reserva blocos do disco simulado |
+| `encadeada` | cadeia com ponteiro no bloco; cada bloco tem `B − p` bytes úteis | `k+1` | o ponteiro para o próximo bloco vive dentro do bloco |
+| `fat` | cadeia com a FAT em RAM | 1 | a FAT não reserva blocos do disco simulado e já está na memória |
 | `inode` | diretos + indireto simples + indireto duplo | 1, 2 ou 3 | i-nodes em RAM; só os blocos indiretos ocupam disco |
 
 No mapa, blocos de dados aparecem em **maiúscula** e blocos indiretos em

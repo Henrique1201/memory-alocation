@@ -66,11 +66,12 @@ public:
 // As metricas de fragmentacao interna e espalhamento sao calculadas sobre os
 // blocos de DADOS de cada arquivo:
 //   fragmentacao interna = (blocos de dados * B) - tamanho do arquivo
-//   espalhamento        = (ultimo bloco - primeiro bloco + 1) - blocos de dados
+//   espalhamento         = numero de trechos contiguos de blocos de dados
 // ===========================================================================
 class MecanismoBase : public IMecanismo {
 public:
-    MecanismoBase(int num_blocos, int tam_bloco) : disco_(num_blocos, tam_bloco) {}
+    MecanismoBase(int num_blocos, int tam_bloco, int tam_ponteiro = 4)
+        : disco_(num_blocos, tam_bloco, tam_ponteiro) {}
 
     std::string linha_mapa() const override;
     MetricasComuns metricas() const override;
@@ -95,6 +96,7 @@ protected:
 
     int falhas_criacao_ = 0;
     int falhas_falta_espaco_ = 0;
+    int falhas_fragmentacao_externa_ = 0;
     long long leituras_totais_ = 0;
     long long acessos_aleatorios_ = 0;
     long long leituras_aleatorias_ = 0;
@@ -106,6 +108,7 @@ protected:
     int id_de(const std::string& nome) const;   // -1 quando inexistente
     int registrar(const std::string& nome);      // cria um novo id de arquivo
     void remover_registro(int id);               // apaga o registro (sem liberar blocos)
+    int arquivos_ativos() const;                 // registros com ativo == true
 
     // -----------------------------------------------------------------------
     // Formatacao das mensagens (identica em todos os metodos).
@@ -126,6 +129,20 @@ protected:
 
     // Registra as leituras de disco decorrentes de um acesso.
     void registrar_leitura(int leituras, bool aleatorio);
+
+    // Bytes de disco ocupados por ponteiros de localizacao de blocos.
+    virtual long long bytes_ponteiros() const { return 0; }
+
+    // Bytes uteis de dados por bloco de dados. Os blocos de dados normais
+    // guardam B bytes; na encadeada cada bloco reserva p bytes ao ponteiro,
+    // restando B - p bytes uteis (usado no calculo da fragmentacao interna).
+    virtual long long bytes_uteis_por_bloco() const;
+
+    // Blocos movidos pela compactacao (0 nos mecanismos sem compactacao).
+    virtual long long blocos_movidos_compactacao() const { return 0; }
+
+    // RAM ocupada pelo diretorio de arquivos (~32 bytes por arquivo ativo).
+    virtual long long memoria_diretorio_bytes() const;
 
     // Bytes de RAM consumidos pelas estruturas em memoria (i-node, FAT, ...).
     virtual long long memoria_ram_bytes() const { return 0; }

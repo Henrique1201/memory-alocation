@@ -37,6 +37,10 @@ AlocacaoContigua::AlocacaoContigua(int num_blocos, int tam_bloco,
 // ---------------------------------------------------------------------------
 int AlocacaoContigua::buscar_buraco(int qtd) const {
     const int n = disco_.num_blocos();
+    // Um pedido maior que o disco nunca cabe em nenhum buraco.
+    if (qtd > n) {
+        return -1;
+    }
     int escolhido = -1;
 
     // Valor inicial de comparacao conforme a politica (best: +infinito,
@@ -105,11 +109,13 @@ bool AlocacaoContigua::criar(const std::string& nome, long long tam_bytes) {
     }
 
     const int tam_bloco = disco_.tam_bloco();
-    const int qtd = static_cast<int>((tam_bytes + tam_bloco - 1) / tam_bloco);
+    // Numero de blocos sem overflow: tam_bytes / tam_bloco + 1 se houver resto.
+    const long long qtd =
+        tam_bytes / tam_bloco + (tam_bytes % tam_bloco != 0 ? 1 : 0);
     const int livres = disco_.contar_livres();
 
     // 3. Espaco total insuficiente: nada e alocado (atomicidade).
-    if (livres < qtd) {
+    if (static_cast<long long>(livres) < qtd) {
         falhas_criacao_++;
         falhas_falta_espaco_++;
         imprimir_criacao_falha(nome, "falta de espaco (precisa de " +
@@ -118,14 +124,17 @@ bool AlocacaoContigua::criar(const std::string& nome, long long tam_bytes) {
         return false;
     }
 
-    // 4. Procura um buraco que caiba o arquivo.
-    int inicio = buscar_buraco(qtd);
+    // 4. Procura um buraco que caiba o arquivo. qtd ja cabe no disco (passou
+    //    pelo teste de espaco), portanto a conversao para int e segura.
+    int inicio = (qtd <= disco_.num_blocos())
+                     ? buscar_buraco(static_cast<int>(qtd))
+                     : -1;
 
     if (inicio == -1) {
         if (compactacao_) {
             // Fragmentacao externa: compacta e tenta UMA vez de novo.
             compactar();
-            inicio = buscar_buraco(qtd);
+            inicio = buscar_buraco(static_cast<int>(qtd));
         }
 
         if (inicio == -1) {
@@ -143,8 +152,8 @@ bool AlocacaoContigua::criar(const std::string& nome, long long tam_bytes) {
     // 5. Reserva exatamente a faixa contigua encontrada.
     std::vector<int> blocos;
     blocos.reserve(static_cast<std::size_t>(qtd));
-    for (int k = 0; k < qtd; ++k) {
-        const int bloco = inicio + k;
+    for (long long k = 0; k < qtd; ++k) {
+        const int bloco = inicio + static_cast<int>(k);
         if (!disco_.alocar_em(bloco)) {
             // Falha inesperada: desfaz o que ja foi reservado.
             for (int b : blocos) {
@@ -213,6 +222,10 @@ bool AlocacaoContigua::ler(const std::string& nome, long long offset,
     }
 
     const long long k = offset / disco_.tam_bloco();
+    if (k < 0 || k >= static_cast<long long>(arq.blocos_dados.size())) {
+        imprimir_leitura_falha(nome, "bloco logico invalido");
+        return false;
+    }
     bloco_fisico = arq.blocos_dados[static_cast<std::size_t>(k)];
     leituras = 1;
 
@@ -277,8 +290,5 @@ MetricasComuns AlocacaoContigua::metricas() const {
 // ---------------------------------------------------------------------------
 void AlocacaoContigua::imprimir_estat() const {
     std::cout << "=== Estatisticas (Contigua) ===\n";
-    std::cout << "Falhas por fragmentacao externa: " << falhas_fragmentacao_externa_
-              << "\n";
-    std::cout << "Blocos movidos na compactacao: " << blocos_movidos_ << "\n";
     imprimir_metricas_comuns("contiguas");
 }

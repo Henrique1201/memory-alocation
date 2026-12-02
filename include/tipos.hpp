@@ -79,16 +79,18 @@ std::string to_string(DistribuicaoCarga distribuicao);
 std::string to_string(TipoComando comando);
 
 // ===========================================================================
-// Metricas exposed pelo comando 'estat'.
+// Metricas expostas pelo comando 'estat'.
 //
 // Sao as metricas exigidas pela especificacao:
 //   - ocupacao do disco
-//   - falhas de criacao
+//   - falhas de criacao (falta de espaco e fragmentacao externa)
 //   - numero de buracos e tamanho do maior
 //   - fragmentacao interna no ultimo bloco
-//   - espaco em disco gasto com metadados/indiretos
-//   - memoria gasta em RAM
-//   - espalhamento dos arquivos
+//   - espaco em disco gasto com metadados/indiretos e com ponteiros
+//   - memoria gasta em RAM (estruturas do metodo e diretorio de arquivos)
+//   - espalhamento dos arquivos (numero de trechos contiguos)
+//   - indice de eficiencia util (bytes uteis / bytes alocados no disco)
+//   - blocos movidos pela compactacao
 //   - leituras por acesso aleatorio
 // ===========================================================================
 struct MetricasComuns {
@@ -100,6 +102,7 @@ struct MetricasComuns {
 
     int falhas_criacao = 0;          // total de 'criar' que falharam
     int falhas_falta_espaco = 0;     // falhas por falta de blocos livres
+    int falhas_fragmentacao_externa = 0;  // falhas por fragmentacao externa (contigua)
 
     int qtd_buracos = 0;             // sequencias contiguas de blocos livres
     int maior_buraco = 0;            // maior sequencia contigua de blocos livres
@@ -112,8 +115,13 @@ struct MetricasComuns {
     long long bytes_metadados = 0;   // espaco em disco com blocos de metadados
     int blocos_indiretos = 0;
     int blocos_metadados = 0;
+    long long bytes_ponteiros = 0;        // espaco em disco com ponteiros (encadeada)
+    long long bytes_uteis = 0;            // soma dos tamanhos dos arquivos ativos
+    long long bytes_alocados = 0;         // bytes ocupados no disco (blocos_ocupados * B)
+    double eficiencia_util = 0.0;         // bytes_uteis / bytes_alocados
 
     long long memoria_ram_bytes = 0; // memoria do simulador ocupada por estruturas em RAM
+    long long memoria_diretorio_bytes = 0;  // RAM do diretorio de arquivos
 
     double espalhamento_medio = 0.0; // media dos espalhamentos por arquivo
     int espalhamento_maximo = 0;     // maior espalhamento por arquivo
@@ -122,6 +130,7 @@ struct MetricasComuns {
     long long acessos_aleatorios = 0; // quantos acessos aleatorios foram executados
     long long leituras_aleatorias = 0;
     double leituras_acesso_aleatorio = 0.0; // media de leituras por acesso aleatorio
+    long long blocos_movidos_compactacao = 0;  // blocos movidos pela compactacao
 };
 
 #endif

@@ -1,5 +1,6 @@
 #include "../include/simulador.hpp"
 
+#include <cstdint>
 #include <iostream>
 #include <random>
 #include <string>
@@ -97,14 +98,21 @@ void Simulador::executar_carga_automatica() {
                                 : config_.metodo;
         std::unique_ptr<IMecanismo> mecanismo = criar_mecanismo(individual);
 
-        std::mt19937 rng(static_cast<std::mt19937::result_type>(config_.semente));
+        // Semente misturada em 32 bits: para sementes < 2^32 o comportamento e
+        // identico ao anterior; sementes de 64 bits nao sao mais truncadas.
+        const std::uint32_t semente =
+            static_cast<std::uint32_t>(config_.semente) ^
+            static_cast<std::uint32_t>(config_.semente >> 32);
+        std::mt19937 rng(semente);
         carga_automatica(*mecanismo, rng);
 
         // O mecanismo do disco vazio substitui o da fase manual.
         mecanismos_[i] = std::move(mecanismo);
 
-        imprimir_mapa();
-        imprimir_estat();
+        // Imprime apenas o metodo recem-carregado (mapa + estatisticas).
+        std::cout << "Mapa (" << mecanismos_[i]->nome_metodo() << "): "
+                  << mecanismos_[i]->linha_mapa() << "\n";
+        mecanismos_[i]->imprimir_estat();
         std::cout << "\n";
     }
 }

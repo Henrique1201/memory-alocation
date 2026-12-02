@@ -11,6 +11,9 @@
 // como o diretorio de arquivos; nenhum bloco do disco simulado e reservado
 // para ela (o mapa do disco mostra apenas blocos de dados).
 //
+// A tabela tem EXATAMENTE N entradas (uma por bloco do disco) e ocupa N * p
+// bytes de RAM, onde p e o tamanho do ponteiro.
+//
 //   - a alocacao e feita bloco a bloco, sempre o bloco livre de menor indice;
 //   - a leitura do bloco logico k exige percorrer a cadeia: k + 1 leituras de
 //     disco;
@@ -22,7 +25,7 @@
 // ===========================================================================
 class AlocacaoFat : public MecanismoBase {
 public:
-    AlocacaoFat(int num_blocos, int tam_bloco);
+    AlocacaoFat(int num_blocos, int tam_bloco, int tam_ponteiro);
 
     std::string nome_metodo() const override { return "FAT"; }
 

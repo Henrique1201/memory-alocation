@@ -10,8 +10,9 @@
 //
 // No disco real cada bloco de dados reserva 'tam_ponteiro' bytes para guardar
 // o endereco do proximo bloco da cadeia; o ultimo bloco aponta para o fim
-// (-1). Nesta simulacao o conteudo dos blocos NAO e materializado: a ligacao
-// e representada em RAM por proximo_[bloco] (o ponteiro "vive" dentro do bloco
+// (-1). Restam, portanto, B - p bytes uteis de dados por bloco. Nesta
+// simulacao o conteudo dos blocos NAO e materializado: a ligacao e
+// representada em RAM por proximo_[bloco] (o ponteiro "vive" dentro do bloco
 // no disco real, aqui ele e apenas espelhado para permitir a simulacao).
 //
 // Toda alocacao usa Disco::alocar(), que devolve sempre o bloco livre de menor
@@ -20,11 +21,24 @@
 // ===========================================================================
 
 AlocacaoEncadeada::AlocacaoEncadeada(int num_blocos, int tam_bloco, int tam_ponteiro)
-    : MecanismoBase(num_blocos, tam_bloco), tam_ponteiro_(tam_ponteiro) {}
+    : MecanismoBase(num_blocos, tam_bloco, tam_ponteiro),
+      tam_ponteiro_(tam_ponteiro) {}
+
+// Bytes uteis de dados por bloco: B - p. Se o ponteiro nao couber no bloco
+// (p >= B), usa 1 para nunca dividir por zero nem gerar contagem negativa.
+long long AlocacaoEncadeada::util_por_bloco() const {
+    long long util = static_cast<long long>(disco_.tam_bloco()) -
+                     static_cast<long long>(tam_ponteiro_);
+    return util > 0 ? util : 1;
+}
+
+long long AlocacaoEncadeada::bytes_uteis_por_bloco() const {
+    return util_por_bloco();
+}
 
 // ---------------------------------------------------------------------------
-// Criacao: qtd = ceil(tamanho / B) (0 quando tamanho <= 0). Os blocos sao
-// alocados um a um (menor indice livre) e ligados em cadeia.
+// Criacao: qtd = ceil(tamanho / (B - p)). Os blocos sao alocados um a um
+// (menor indice livre) e ligados em cadeia. Tamanho <= 0 e rejeitado.
 // ---------------------------------------------------------------------------
 bool AlocacaoEncadeada::criar(const std::string& nome, long long tam_bytes) {
     if (existe(nome)) {
@@ -33,14 +47,19 @@ bool AlocacaoEncadeada::criar(const std::string& nome, long long tam_bytes) {
         return false;
     }
 
-    const int tam_bloco = disco_.tam_bloco();
-    const long long qtd_long =
-        (tam_bytes <= 0) ? 0 : (tam_bytes + tam_bloco - 1) / tam_bloco;
-    const int qtd = static_cast<int>(qtd_long);
+    if (tam_bytes <= 0) {
+        falhas_criacao_++;
+        imprimir_criacao_falha(nome, "tamanho invalido");
+        return false;
+    }
+
+    // Numero de blocos sem overflow: tam / util + 1 se houver resto.
+    const long long util = util_por_bloco();
+    const long long qtd = tam_bytes / util + (tam_bytes % util != 0 ? 1 : 0);
 
     // Atomico: verifica o espaco antes de reservar qualquer bloco.
     const int livres = disco_.contar_livres();
-    if (livres < qtd) {
+    if (static_cast<long long>(livres) < qtd) {
         falhas_criacao_++;
         falhas_falta_espaco_++;
         imprimir_criacao_falha(nome, "falta de espaco (precisa de " +
@@ -53,7 +72,7 @@ bool AlocacaoEncadeada::criar(const std::string& nome, long long tam_bytes) {
 
     std::vector<int> blocos;
     blocos.reserve(static_cast<std::size_t>(qtd));
-    for (int k = 0; k < qtd; ++k) {
+    for (long long k = 0; k < qtd; ++k) {
         int bloco = -1;
         if (!disco_.alocar(bloco)) {
             // Falha inesperada: desfaz a cadeia ja montada.
@@ -72,7 +91,7 @@ bool AlocacaoEncadeada::criar(const std::string& nome, long long tam_bytes) {
     }
 
     // Liga a cadeia: bloco k -> bloco k+1; o ultimo aponta para -1 (fim).
-    for (int k = 0; k < qtd; ++k) {
+    for (long long k = 0; k < qtd; ++k) {
         proximo_[blocos[static_cast<std::size_t>(k)]] =
             (k + 1 < qtd) ? blocos[static_cast<std::size_t>(k + 1)] : -1;
     }
@@ -107,8 +126,9 @@ bool AlocacaoEncadeada::remover(const std::string& nome) {
 }
 
 // ---------------------------------------------------------------------------
-// Leitura do bloco logico k = offset / B percorrendo a cadeia k vezes.
-// Cada passo da cadeia custa uma leitura de disco: total k + 1.
+// Leitura do bloco logico k = offset / (B - p) percorrendo a cadeia k vezes.
+// O bloco j contem os bytes [j*(B-p), (j+1)*(B-p)) do arquivo. Cada passo da
+// cadeia custa uma leitura de disco, contando a do proprio bloco: total k + 1.
 // ---------------------------------------------------------------------------
 bool AlocacaoEncadeada::ler(const std::string& nome, long long offset,
                             int& bloco_fisico, int& leituras, bool aleatorio) {
@@ -126,9 +146,10 @@ bool AlocacaoEncadeada::ler(const std::string& nome, long long offset,
         return false;
     }
 
-    const long long k = offset / disco_.tam_bloco();
-    if (arq.blocos_dados.empty()) {
-        imprimir_leitura_falha(nome, "cadeia vazia");
+    const long long util = util_por_bloco();
+    const long long k = offset / util;
+    if (k < 0 || k >= static_cast<long long>(arq.blocos_dados.size())) {
+        imprimir_leitura_falha(nome, "bloco logico invalido");
         return false;
     }
 
@@ -161,11 +182,27 @@ MetricasComuns AlocacaoEncadeada::metricas() const {
 }
 
 // ---------------------------------------------------------------------------
-// RAM: os ponteiros de encadeamento vivem nos blocos do disco; na RAM fica
-// apenas o diretorio (~32 bytes por entrada de arquivo).
+// RAM: os ponteiros de encadeamento vivem nos blocos do disco; a copia em RAM
+// (proximo_) e apenas um artefato de simulacao. O diretorio de arquivos e
+// reportado separadamente pela base (memoria_diretorio_bytes).
 // ---------------------------------------------------------------------------
 long long AlocacaoEncadeada::memoria_ram_bytes() const {
-    return static_cast<long long>(arquivos_.size()) * 32LL;
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Bytes de disco ocupados por ponteiros de localizacao de blocos: a alocacao
+// encadeada guarda o endereco do proximo bloco DENTRO do proprio bloco de
+// dados, portanto cada bloco de dados de arquivo ativo consome 'p' bytes.
+// ---------------------------------------------------------------------------
+long long AlocacaoEncadeada::bytes_ponteiros() const {
+    long long total_blocos_dados = 0;
+    for (const InfoArquivo& arq : arquivos_) {
+        if (arq.ativo) {
+            total_blocos_dados += static_cast<long long>(arq.blocos_dados.size());
+        }
+    }
+    return total_blocos_dados * static_cast<long long>(tam_ponteiro_);
 }
 
 // ---------------------------------------------------------------------------

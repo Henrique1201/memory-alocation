@@ -40,12 +40,12 @@ public:
 
     int falhas_fragmentacao_externa() const { return falhas_fragmentacao_externa_; }
     long long blocos_movidos() const { return blocos_movidos_; }
+    long long blocos_movidos_compactacao() const override { return blocos_movidos_; }
 
 private:
     PoliticaContigua politica_;
     bool compactacao_;
 
-    int falhas_fragmentacao_externa_ = 0;
     long long blocos_movidos_ = 0;
 
     // Procura um buraco que caiba 'qtd' blocos, de acordo com a politica.

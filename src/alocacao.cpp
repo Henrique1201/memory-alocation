@@ -87,6 +87,31 @@ long long MecanismoBase::tamanho_de(const std::string& nome) const {
     return arquivos_[static_cast<std::size_t>(id)].tamanho;
 }
 
+int MecanismoBase::arquivos_ativos() const {
+    int total = 0;
+    for (const InfoArquivo& arq : arquivos_) {
+        if (arq.ativo) ++total;
+    }
+    return total;
+}
+
+// ---------------------------------------------------------------------------
+// RAM do diretorio de arquivos: ~32 bytes por arquivo ATIVO (tombstones de
+// arquivos removidos nao contam, embora permanecam no vetor por estabilidade
+// dos ids).
+// ---------------------------------------------------------------------------
+long long MecanismoBase::memoria_diretorio_bytes() const {
+    return static_cast<long long>(arquivos_ativos()) * 32LL;
+}
+
+// ---------------------------------------------------------------------------
+// Bytes uteis de dados por bloco: por padrao o bloco inteiro (B). A alocacao
+// encadeada sobrescreve este valor para B - p (parte do bloco vai ao ponteiro).
+// ---------------------------------------------------------------------------
+long long MecanismoBase::bytes_uteis_por_bloco() const {
+    return static_cast<long long>(disco_.tam_bloco());
+}
+
 // ---------------------------------------------------------------------------
 // Mensagens (formato uniforme para todos os metodos).
 // ---------------------------------------------------------------------------
@@ -171,6 +196,7 @@ MetricasComuns MecanismoBase::metricas_comuns() const {
     }
     m.falhas_criacao = falhas_criacao_;
     m.falhas_falta_espaco = falhas_falta_espaco_;
+    m.falhas_fragmentacao_externa = falhas_fragmentacao_externa_;
 
     m.qtd_buracos = disco_.quantidade_buracos();
     m.maior_buraco = disco_.maior_buraco();
@@ -179,6 +205,7 @@ MetricasComuns MecanismoBase::metricas_comuns() const {
     m.blocos_indiretos = disco_.blocos_indiretos();
     m.bytes_metadados = disco_.bytes_metadados();
     m.blocos_metadados = disco_.blocos_metadados();
+    m.bytes_ponteiros = bytes_ponteiros();
 
     m.leituras_totais = leituras_totais_;
     m.acessos_aleatorios = acessos_aleatorios_;
@@ -189,11 +216,17 @@ MetricasComuns MecanismoBase::metricas_comuns() const {
                                       : 0.0;
 
     m.memoria_ram_bytes = memoria_ram_bytes();
+    m.memoria_diretorio_bytes = memoria_diretorio_bytes();
+    m.blocos_movidos_compactacao = blocos_movidos_compactacao();
 
-    // Fragmentacao interna: bytes wasted no ULTIMO bloco de cada arquivo.
-    //   (blocos de dados * B) - tamanho do arquivo
-    // Espalhamento: quantos blocos do disco o arquivo ocupa sem ser dele,
-    //   isto e, a distancia entre o primeiro e o ultimo bloco de dados.
+    // Fragmentacao interna: bytes wasted no ULTIMO bloco de dados de cada
+    // arquivo. Usa os bytes UTEIS por bloco (B na contigua/FAT/i-node, B - p
+    // na encadeada) para nao contar os ponteiros duas vezes: os ponteiros sao
+    // metricados separadamente em bytes_ponteiros().
+    //   (blocos de dados * bytes uteis por bloco) - tamanho do arquivo
+    // Espalhamento: numero de trechos contiguos de blocos de dados que o
+    //   arquivo ocupa. Ordenam-se os blocos e conta-se quantas sequencias
+    //   consecutivas existem; um arquivo totalmente contiguo tem 1 trecho.
     long long fragmentacao_total = 0;
     long long fragmentacao_maxima = 0;
     double soma_espalhamento = 0.0;
@@ -203,25 +236,35 @@ MetricasComuns MecanismoBase::metricas_comuns() const {
     for (const InfoArquivo& arq : arquivos_) {
         if (!arq.ativo) continue;
         arquivos++;
+        m.bytes_uteis += arq.tamanho;
         long long alocado = static_cast<long long>(arq.blocos_dados.size()) *
-                            disco_.tam_bloco();
+                            bytes_uteis_por_bloco();
         long long fragmentacao = alocado - arq.tamanho;
         if (fragmentacao < 0) fragmentacao = 0;
         fragmentacao_total += fragmentacao;
         if (fragmentacao > fragmentacao_maxima) fragmentacao_maxima = fragmentacao;
 
         if (!arq.blocos_dados.empty()) {
-            int primeiro = *std::min_element(arq.blocos_dados.begin(),
-                                             arq.blocos_dados.end());
-            int ultimo = *std::max_element(arq.blocos_dados.begin(),
-                                           arq.blocos_dados.end());
-            int abrangencia = ultimo - primeiro + 1;
-            int espalhamento = abrangencia - static_cast<int>(arq.blocos_dados.size());
+            std::vector<int> ordenados = arq.blocos_dados;
+            std::sort(ordenados.begin(), ordenados.end());
+            int trechos = 1;
+            for (std::size_t i = 1; i < ordenados.size(); ++i) {
+                if (ordenados[i] != ordenados[i - 1] + 1) {
+                    ++trechos;  // comeco de um novo trecho contiguo
+                }
+            }
+            int espalhamento = trechos;
             if (espalhamento < 0) espalhamento = 0;
             soma_espalhamento += espalhamento;
             if (espalhamento > espalhamento_maximo) espalhamento_maximo = espalhamento;
         }
     }
+
+    m.bytes_alocados = disco_.bytes_ocupados();
+    m.eficiencia_util =
+        (m.bytes_alocados > 0)
+            ? static_cast<double>(m.bytes_uteis) / static_cast<double>(m.bytes_alocados)
+            : 0.0;
 
     m.fragmentacao_interna_bytes = fragmentacao_total;
     m.fragmentacao_interna_maxima = fragmentacao_maxima;
@@ -250,16 +293,29 @@ void MecanismoBase::imprimir_metricas_comuns(const std::string& rotulo_memoria) 
     std::cout << "Arquivos ativos: " << m.qtd_arquivos << "\n";
     std::cout << "Falhas de criacao: " << m.falhas_criacao << "\n";
     std::cout << "Falhas por falta de espaco: " << m.falhas_falta_espaco << "\n";
+    std::cout << "Falhas por fragmentacao externa: " << m.falhas_fragmentacao_externa
+              << "\n";
     std::cout << "Buracos livres: " << m.qtd_buracos << " (maior buraco: "
               << m.maior_buraco << " blocos)\n";
     std::cout << "Fragmentacao interna: " << m.fragmentacao_interna_bytes
               << " bytes (media " << m.fragmentacao_interna_media << " por arquivo)\n";
-    std::cout << "Espaco em disco com metadados/indiretos: " << m.bytes_indiretos
-              << " bytes (" << m.blocos_indiretos << " bloco(s) indireto(s))\n";
+    std::cout << "Eficiencia util: " << m.bytes_uteis << " bytes uteis / "
+              << m.bytes_alocados << " bytes alocados (" << (m.eficiencia_util * 100.0)
+              << "%)\n";
+    const long long total_localizar =
+        m.bytes_indiretos + m.bytes_ponteiros + m.bytes_metadados;
+    std::cout << "Espaco em disco para localizar blocos: " << total_localizar
+              << " bytes (" << m.bytes_indiretos << " de blocos indiretos, "
+              << m.bytes_ponteiros << " de ponteiros, " << m.bytes_metadados
+              << " de metadados)\n";
     std::cout << "Memoria em RAM: " << m.memoria_ram_bytes << " bytes (" << rotulo_memoria
               << ")\n";
+    std::cout << "Memoria de diretorio em RAM: " << m.memoria_diretorio_bytes
+              << " bytes\n";
     std::cout << "Espalhamento dos arquivos: media " << m.espalhamento_medio
-              << ", maximo " << m.espalhamento_maximo << "\n";
+              << " trecho(s) por arquivo, maximo " << m.espalhamento_maximo << "\n";
+    std::cout << "Blocos movidos na compactacao: " << m.blocos_movidos_compactacao
+              << "\n";
     std::cout << "Leituras por acesso aleatorio: media " << m.leituras_acesso_aleatorio
               << " (" << m.acessos_aleatorios << " acesso(s), " << m.leituras_aleatorias
               << " leitura(s))\n";
@@ -286,7 +342,8 @@ std::unique_ptr<IMecanismo> criar_mecanismo(const Configuracao& config) {
             return std::make_unique<AlocacaoEncadeada>(config.blocos, config.tam_bloco,
                                                        config.tam_ponteiro);
         case MetodoAlocacao::FAT:
-            return std::make_unique<AlocacaoFat>(config.blocos, config.tam_bloco);
+            return std::make_unique<AlocacaoFat>(config.blocos, config.tam_bloco,
+                                                 config.tam_ponteiro);
         case MetodoAlocacao::INODE:
             return std::make_unique<AlocacaoInode>(config.blocos, config.tam_bloco,
                                                    config.tam_ponteiro, config.diretos);
