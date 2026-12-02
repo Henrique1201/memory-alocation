@@ -402,29 +402,51 @@ def gerar_evolucao2(g, seed):
 def gerar_limiar(t, seed):
     """Sequencia manual do experimento E_limiar.
 
-    Enche o disco (256 blocos), remove arquivos vivos em ordem aleatoria ate a
-    ocupacao estimada cair para t%, e entao tenta criar 'Z' pedindo TODO o
-    espaco livre restante (livre * 512 bytes). Emite 'estat' antes e depois.
+    Enche o disco (256 blocos) com arquivos pequenos que cabem, remove
+    arquivos vivos em ordem aleatoria ate a ocupacao estimada cair para t%, e
+    entao tenta criar 'Z' pedindo TODO o espaco livre restante
+    (livre * 512 bytes). Emite 'estat' imediatamente antes e depois de 'Z',
+    de modo que as duas amostras isolam exatamente essa criacao.
+
+    A fase de enchimento usa um modelo first-fit local identico ao do
+    simulador (alocacao contigua, politica first). Cada arquivo e escolhido
+    para caber no espaco ainda livre, portanto TODA criacao inicial vence e
+    todo 'remover' atinge um arquivo realmente vivo; o disco fica cheio sem
+    buracos preexistentes.
     """
     rng = random.Random(seed)
     n = 256
     ocupado = [False] * n
     vivos = {}  # nome -> lista de blocos ocupados
     cmds = []
-    total_pedido = 0
-    i = 0
-    while total_pedido < n:
-        tamanho = rng.randint(1024, 4096)
-        nb = (tamanho + 511) // 512
-        nome = f"C{i:03d}"
-        cmds.append(f"criar {nome} {tamanho}")
-        total_pedido += nb
+
+    def criar(nome, nb):
         inicio = _primeiro_buraco(ocupado, nb)
-        if inicio >= 0:
-            faixa = list(range(inicio, inicio + nb))
-            for b in faixa:
-                ocupado[b] = True
-            vivos[nome] = faixa
+        if inicio < 0:
+            return False
+        faixa = list(range(inicio, inicio + nb))
+        for b in faixa:
+            ocupado[b] = True
+        vivos[nome] = faixa
+        return True
+
+    # Enchimento: arquivos de 2 a 16 blocos ate restar menos que o minimo;
+    # o ultimo arquivo completa exatamente o que sobrou. Assim nao ha falha
+    # nem buraco residual.
+    usado = 0
+    i = 0
+    while True:
+        restante = n - usado
+        if restante == 0:
+            break
+        if restante < 2:
+            nb = restante
+        else:
+            nb = rng.randint(2, min(16, restante))
+        nome = f"C{i:03d}"
+        cmds.append(f"criar {nome} {nb * 512}")
+        criar(nome, nb)
+        usado += nb
         i += 1
 
     alvo = t / 100.0 * n
@@ -438,6 +460,9 @@ def gerar_limiar(t, seed):
         for b in faixa:
             ocupado[b] = False
         soma -= len(faixa)
+        # Emite o comando real: sem isto o disco do simulador nunca liberava
+        # os blocos e a ocupacao final ficava presa em ~100%.
+        cmds.append(f"remover {nome}")
 
     livre = n - soma
     cmds.append("estat")
@@ -597,7 +622,7 @@ def construir_specs():
                 gerar_evolucao2(g, s), fase="manual", meta={"g": g}))
 
     # --- E_limiar: limiar de fragmentacao externa ---------------------
-    for t in (20, 30, 40, 50, 60, 70, 75, 80, 85, 90, 95):
+    for t in (40, 60, 75, 85, 90, 92, 94, 95, 96, 98, 99):
         for s in range(1, 31):
             cmds, meta = gerar_limiar(t, s)
             specs.append(_spec("E_limiar", "E_limiar", f"t={t}",
